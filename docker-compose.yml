@@ -1,0 +1,57 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: zakaz_dm_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zakaz_dm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zakaz_dm_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-zakaz_dm}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/01_oltp_schema.sql:/docker-entrypoint-initdb.d/01_oltp_schema.sql:ro
+      - ./db/02_olap_dwh.sql:/docker-entrypoint-initdb.d/02_olap_dwh.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zakaz_dm} -d ${POSTGRES_DB:-zakaz_dm}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: zakaz_dm_backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-zakaz_dm}:${POSTGRES_PASSWORD:-zakaz_dm_secret}@db:5432/${POSTGRES_DB:-zakaz_dm}
+      JWT_SECRET: ${JWT_SECRET:-zakaz-dm-super-secret-jwt-key-2026}
+      CORS_ORIGINS: http://localhost:8765,http://127.0.0.1:8765,http://localhost:5173,http://127.0.0.1:5173
+      AUTO_SEED: "true"
+      ENABLE_SCHEDULER: "true"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./db:/app/db:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: zakaz_dm_frontend
+    ports:
+      - "8765:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pgdata:
